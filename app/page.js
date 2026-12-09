@@ -5,6 +5,7 @@ import RaceCard from '@/components/RaceCard';
 import WorldClock from '@/components/WorldClock';
 import { circuitData } from '@/lib/circuitData';
 import styles from './page.module.css';
+import { fetchJson } from '@/lib/clientCache';
 
 export default function Home() {
   const [schedule, setSchedule] = useState([]);
@@ -14,9 +15,7 @@ export default function Home() {
   useEffect(() => {
     async function fetchSchedule() {
       try {
-        const res = await fetch('/api/schedule');
-        if (!res.ok) throw new Error('Failed to fetch schedule');
-        const data = await res.json();
+        const data = await fetchJson('/api/schedule', 60 * 60 * 1000);
         setSchedule(data);
       } catch (err) {
         setError(err.message);

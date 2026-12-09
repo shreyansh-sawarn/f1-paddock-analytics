@@ -4,6 +4,7 @@ import styles from './page.module.css';
 import TeamLogo from '@/components/TeamLogo';
 import ProgressionChart from '@/components/ProgressionChart';
 import CostCapChart from '@/components/CostCapChart';
+import { fetchJson } from '@/lib/clientCache';
 
 export default function StandingsPage() {
   const currentYear = new Date().getFullYear().toString();
@@ -22,9 +23,7 @@ export default function StandingsPage() {
   useEffect(() => {
     async function getSeasons() {
       try {
-        const res = await fetch('/api/archive/seasons');
-        if (!res.ok) throw new Error('Failed to fetch seasons');
-        const data = await res.json();
+        const data = await fetchJson('/api/archive/seasons', 24 * 60 * 60 * 1000);
         const fullSeasons = data.includes(currentYear) ? data : [currentYear, ...data];
         setSeasons(fullSeasons);
       } catch (err) {
@@ -49,9 +48,7 @@ export default function StandingsPage() {
       setError(null);
       setExpandedId(null); // Reset expanded row on season change
       try {
-        const res = await fetch(`/api/standings/${selectedSeason}`);
-        if (!res.ok) throw new Error(`Failed to load standings for ${selectedSeason}`);
-        const data = await res.json();
+        const data = await fetchJson(`/api/standings/${selectedSeason}`, 10 * 60 * 1000);
         setStandingsData(data);
       } catch (err) {
         console.error(err);
