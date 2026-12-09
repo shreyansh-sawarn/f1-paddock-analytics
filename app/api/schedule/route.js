@@ -1,8 +1,9 @@
 import { apiFetch } from '@/lib/apiFetch';
+import { fetchOpenF1Schedule } from '@/lib/openf1Schedule';
 import { cachedRoute, okJson, HttpError, DAY, WEEK } from '@/lib/cachedRoute';
 
 export async function GET() {
-  return cachedRoute('schedule', { sMaxAge: DAY, swr: WEEK }, async () => {
+  return cachedRoute('schedule', { sMaxAge: 6 * 3600, swr: WEEK }, async () => {
     // 1. Fetch current season's schedule
     const data = await okJson(
       await apiFetch('https://api.jolpi.ca/ergast/f1/current.json', { next: { revalidate: DAY } }),
@@ -23,6 +24,15 @@ export async function GET() {
       if (nextRes.ok) {
         const nextRaces = (await nextRes.json()).MRData.RaceTable.Races;
         if (nextRaces && nextRaces.length > 0) return nextRaces;
+      }
+
+      // Jolpica hasn't published next season's calendar yet - OpenF1 usually
+      // has it first. Never let a failure here hide the current season.
+      try {
+        const openf1Races = await fetchOpenF1Schedule(nextYear);
+        if (openf1Races.length > 0) return openf1Races;
+      } catch (err) {
+        console.error('OpenF1 schedule fallback failed:', err);
       }
     }
 
