@@ -12,6 +12,8 @@ npm start        # run the production build (run `npm run build` first)
 npm run lint     # ESLint (flat config, eslint-config-next/core-web-vitals)
 ```
 
+CI (`.github/workflows/ci.yml`) runs `npm ci`, `npm run lint` and `npm run build` on every push to `main` and every pull request; keep both lint and build passing. Next 16's `next build` doesn't lint, so run `npm run lint` yourself before committing.
+
 There is no test suite in this repo — no test runner is configured and there are no `*.test.js`/`*.spec.js` files. Don't assume one exists or invent test commands.
 
 ## Architecture
