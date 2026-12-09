@@ -4,7 +4,7 @@ import styles from './RaceCard.module.css';
 import Countdown from './Countdown';
 import Image from 'next/image';
 import { circuitData } from '@/lib/circuitData';
-import { getSessionState as getSharedSessionState, getSessionEndTime } from '@/lib/sessionUtils';
+import { getSessionState as getSharedSessionState, getSessionEndTime, isRaceOver } from '@/lib/sessionUtils';
 
 // Since iPadOS 13, Safari sends a desktop-class user agent (reports as "Macintosh")
 // with no "iPad" substring, so UA sniffing alone misses iPads. Real Macs are not
@@ -94,7 +94,9 @@ const WeatherIcon = ({ code }) => {
   );
 };
 
-export default function RaceCard({ race, isNext }) {
+// `realStatus` is this weekend's /api/session-status payload (sessions keyed
+// by display name), fetched by the schedule page for the next race only.
+export default function RaceCard({ race, isNext, realStatus = {} }) {
   const [expanded, setExpanded] = useState(isNext);
   const [sessions, setSessions] = useState([]);
   const [now, setNow] = useState(null);
@@ -392,7 +394,7 @@ export default function RaceCard({ race, isNext }) {
 
   const getSessionState = (name, rawTime) => {
     if (!now || !rawTime) return 'future';
-    return getSharedSessionState(name, rawTime, now);
+    return getSharedSessionState(name, rawTime, now, realStatus[name]);
   };
 
   const circuit = circuitData[race.Circuit.circuitId] || {
@@ -446,8 +448,7 @@ export default function RaceCard({ race, isNext }) {
   }, [race]);
 
   const raceDate = new Date(`${race.date}T${race.time || '00:00:00Z'}`);
-  const raceEndTime = new Date(raceDate.getTime() + 3 * 60 * 60 * 1000);
-  const isPast = raceEndTime < new Date();
+  const isPast = isRaceOver(race, now || new Date(), realStatus.Race);
 
   const cardClass = `${styles.card} ${isNext ? styles.nextRace : ''} ${isPast ? styles.pastRace : ''}`;
 
