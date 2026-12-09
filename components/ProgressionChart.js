@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useRef } from 'react';
 import styles from './ProgressionChart.module.css';
 import { getConstructorColor } from '@/lib/teamColors';
 
@@ -53,29 +53,19 @@ export default function ProgressionChart({ progressionData, type, wdcData, wccDa
     });
   }, [activePoint, items, visibleIds]);
 
-  // 2. Initialize visible lines
-  useEffect(() => {
-    if (items.length === 0) return;
-    
-    if (type === 'driver') {
-      // Show top 10 drivers by default to avoid clutter
-      setVisibleIds(items.slice(0, 10).map(item => item.id));
-    } else {
-      // Show all constructors by default (usually 10 teams)
-      setVisibleIds(items.map(item => item.id));
-    }
+  // 2. Reset the visible lines whenever the item list changes. Done while
+  // rendering (React's "adjust state when a prop changes" pattern) rather
+  // than in an effect, so the chart never paints a frame with stale lines.
+  const [linesFor, setLinesFor] = useState(null);
+  if (linesFor !== items) {
+    setLinesFor(items);
+    // Drivers: top 10 by default to avoid clutter. Constructors: all of them.
+    setVisibleIds((type === 'driver' ? items.slice(0, 10) : items).map(item => item.id));
     setHoveredPoint(null);
-  }, [items, type]);
-
-  if (numRounds === 0 || items.length === 0) {
-    return (
-      <div className={styles.noDataContainer}>
-        <p>No round-by-round telemetry data available to plot progression for this season.</p>
-      </div>
-    );
   }
 
-  // 3. Find global max points for Y scaling
+  // 3. Find global max points for Y scaling. Above the early return below:
+  // hooks must run in the same order on every render.
   const maxPoints = React.useMemo(() => {
     let max = 10;
     items.forEach(item => {
@@ -87,6 +77,14 @@ export default function ProgressionChart({ progressionData, type, wdcData, wccDa
     // Add 10% headroom
     return Math.ceil(max * 1.1);
   }, [items]);
+
+  if (numRounds === 0 || items.length === 0) {
+    return (
+      <div className={styles.noDataContainer}>
+        <p>No round-by-round telemetry data available to plot progression for this season.</p>
+      </div>
+    );
+  }
 
   // 4. Chart dimensions
   const svgWidth = 1000;

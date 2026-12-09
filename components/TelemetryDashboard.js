@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import styles from './TelemetryDashboard.module.css';
 import TeamLogo from './TeamLogo';
 
@@ -91,176 +91,153 @@ const generateMockTelemetry = (driverA, driverB, totalLaps = 50) => {
   };
 };
 
+// Fetched laps and telemetry, shared across dashboard instances so
+// switching races or drivers back and forth doesn't refetch from OpenF1.
+const sessionLapsCache = {};
+const telemetryCache = {};
+
+const fetchSessionLaps = async (sessionKey) => {
+  if (sessionLapsCache[sessionKey]) return sessionLapsCache[sessionKey];
+  const url = `https://api.openf1.org/v1/laps?session_key=${sessionKey}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('Failed to fetch session laps');
+  const data = await res.json();
+  sessionLapsCache[sessionKey] = data;
+  return data;
+};
+
+// Downsample telemetry arrays to 100 points
+const downsampleData = (rawData) => {
+  if (!rawData || rawData.length === 0) return [];
+  const size = 100;
+  const result = [];
+  const step = rawData.length / size;
+  for (let i = 0; i < size; i++) {
+    const idx = Math.min(Math.floor(i * step), rawData.length - 1);
+    const item = rawData[idx];
+    result.push({
+      percentage: i,
+      speed: parseInt(item.speed, 10) || 0,
+      throttle: parseInt(item.throttle, 10) || 0,
+      brake: item.brake === 1 || item.brake === true || parseFloat(item.brake) > 0,
+      gear: parseInt(item.gear, 10) || 1
+    });
+  }
+  return result;
+};
+
+const getDriverTelemetry = async (driverNum, sessionKey) => {
+  const cacheKey = `${sessionKey}_${driverNum}`;
+  // 1. Check cache first
+  if (telemetryCache[cacheKey]) {
+    return telemetryCache[cacheKey];
+  }
+
+  // 2. Get laps (using session-wide cache to eliminate 50% of API calls)
+  const laps = await fetchSessionLaps(sessionKey);
+  const driverLaps = laps.filter(l => l.driver_number === parseInt(driverNum, 10) && l.lap_duration && l.date_start);
+  if (driverLaps.length === 0) throw new Error(`No valid laps found for driver ${driverNum}`);
+  
+  // Find fastest lap
+  const fastestLap = driverLaps.reduce((best, curr) => 
+    curr.lap_duration < best.lap_duration ? curr : best
+  , driverLaps[0]);
+
+  // Calculate dates
+  const startDate = new Date(fastestLap.date_start);
+  const endDate = new Date(startDate.getTime() + fastestLap.lap_duration * 1000);
+
+  // 3. Fetch telemetry of that fastest lap
+  const telemetryUrl = `https://api.openf1.org/v1/car_data?session_key=${sessionKey}&driver_number=${driverNum}&date>=${startDate.toISOString()}&date<=${endDate.toISOString()}`;
+  const teleRes = await fetch(telemetryUrl);
+  if (!teleRes.ok) throw new Error(`Telemetry fetch failed for driver ${driverNum}`);
+  const rawTele = await teleRes.json();
+
+  const downsampled = downsampleData(rawTele);
+
+  const result = {
+    lapNumber: fastestLap.lap_number,
+    lapDuration: fastestLap.lap_duration.toFixed(3),
+    data: downsampled,
+    isDemo: false
+  };
+
+  // 4. Save to cache
+  telemetryCache[cacheKey] = result;
+  return result;
+};
+
+// One driver's fastest-lap telemetry for the selected session. Without a
+// session key it's a procedural simulation. Fetched data is stored with the
+// key it belongs to, so "loading" and "error" are derived during render
+// instead of being set synchronously inside the effect.
+function useDriverTelemetry(results, driverNum, sessionKey, slot, label) {
+  const [fetched, setFetched] = useState({ key: null, data: null, error: null });
+  const key = driverNum && results && sessionKey ? `${sessionKey}_${driverNum}` : null;
+
+  const simulated = React.useMemo(() => {
+    if (!driverNum || !results || sessionKey) return null;
+    const driver = results.find(d => d.number === driverNum);
+    return { ...generateMockTelemetry(driver, driver)[slot], isDemo: true };
+  }, [driverNum, results, sessionKey, slot]);
+
+  useEffect(() => {
+    if (!key) return;
+    let active = true;
+    getDriverTelemetry(driverNum, sessionKey)
+      .then(data => {
+        if (active) setFetched({ key, data, error: null });
+      })
+      .catch(err => {
+        console.error(`Failed to load telemetry for ${label}:`, err);
+        if (!active) return;
+        const driver = results.find(d => d.number === driverNum);
+        setFetched({
+          key,
+          data: { ...generateMockTelemetry(driver, driver)[slot], isDemo: true },
+          error: `${label} OpenF1 limit. Showing simulation.`,
+        });
+      });
+    return () => { active = false; };
+  }, [key, driverNum, sessionKey, results, slot, label]);
+
+  if (!driverNum || !results) return { telemetry: null, loading: false, error: null };
+  if (!sessionKey) return { telemetry: simulated, loading: false, error: null };
+  // While a new lap loads, keep showing the previous one (as before).
+  return {
+    telemetry: fetched.data,
+    loading: fetched.key !== key,
+    error: fetched.key === key ? fetched.error : null,
+  };
+}
+
 export default function TelemetryDashboard({ openf1SessionKey, openf1Sessions = [], results }) {
   const [driverANum, setDriverANum] = useState('');
   const [driverBNum, setDriverBNum] = useState('');
   const [chartMode, setChartMode] = useState('speed'); // 'speed', 'throttle', 'brake'
   const [activeSessionKey, setActiveSessionKey] = useState(openf1SessionKey);
-  
-  const [telemetryA, setTelemetryA] = useState(null);
-  const [telemetryB, setTelemetryB] = useState(null);
-  const [loadingA, setLoadingA] = useState(false);
-  const [loadingB, setLoadingB] = useState(false);
-  const [errorA, setErrorA] = useState(null);
-  const [errorB, setErrorB] = useState(null);
 
-  // In-memory cache for fetched laps & telemetry to prevent redundant API calls
-  const telemetryCache = useRef({});
-  const sessionLaps = useRef({});
-
-  // Sync activeSessionKey when openf1SessionKey changes (season/race change)
-  useEffect(() => {
+  // Reset to the race's own session when the season/race changes, and pick
+  // the top two finishers when the results change. Done while rendering
+  // (React's "adjust state when a prop changes" pattern) instead of in effects.
+  const [syncedSessionKey, setSyncedSessionKey] = useState(openf1SessionKey);
+  if (syncedSessionKey !== openf1SessionKey) {
+    setSyncedSessionKey(openf1SessionKey);
     setActiveSessionKey(openf1SessionKey);
-  }, [openf1SessionKey]);
-
-  // Initialize selected drivers
-  useEffect(() => {
+  }
+  const [driversFor, setDriversFor] = useState(null);
+  if (driversFor !== results) {
+    setDriversFor(results);
     if (results && results.length >= 2) {
       setDriverANum(results[0].number);
       setDriverBNum(results[1].number);
     }
-  }, [results]);
+  }
 
-  const fetchSessionLaps = async (sessionKey) => {
-    if (sessionLaps.current[sessionKey]) return sessionLaps.current[sessionKey];
-    const url = `https://api.openf1.org/v1/laps?session_key=${sessionKey}`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error('Failed to fetch session laps');
-    const data = await res.json();
-    sessionLaps.current[sessionKey] = data;
-    return data;
-  };
-
-  // Load Driver A
-  useEffect(() => {
-    if (!driverANum || !results) return;
-    const driverAObj = results.find(d => d.number === driverANum);
-    if (!activeSessionKey) {
-      const mock = generateMockTelemetry(driverAObj, driverAObj).driverA;
-      setTelemetryA({ ...mock, isDemo: true });
-      setErrorA(null);
-      return;
-    }
-
-    let active = true;
-    async function loadA() {
-      setLoadingA(true);
-      setErrorA(null);
-      try {
-        const data = await getDriverTelemetry(driverANum, activeSessionKey);
-        if (active) {
-          setTelemetryA(data);
-        }
-      } catch (err) {
-        console.error('Failed to load telemetry for Driver A:', err);
-        if (active) {
-          const mock = generateMockTelemetry(driverAObj, driverAObj).driverA;
-          setTelemetryA({ ...mock, isDemo: true });
-          setErrorA('Driver A OpenF1 limit. Showing simulation.');
-        }
-      } finally {
-        if (active) setLoadingA(false);
-      }
-    }
-    loadA();
-    return () => { active = false; };
-  }, [activeSessionKey, driverANum, results]);
-
-  // Load Driver B
-  useEffect(() => {
-    if (!driverBNum || !results) return;
-    const driverBObj = results.find(d => d.number === driverBNum);
-    if (!activeSessionKey) {
-      const mock = generateMockTelemetry(driverBObj, driverBObj).driverB;
-      setTelemetryB({ ...mock, isDemo: true });
-      setErrorB(null);
-      return;
-    }
-
-    let active = true;
-    async function loadB() {
-      setLoadingB(true);
-      setErrorB(null);
-      try {
-        const data = await getDriverTelemetry(driverBNum, activeSessionKey);
-        if (active) {
-          setTelemetryB(data);
-        }
-      } catch (err) {
-        console.error('Failed to load telemetry for Driver B:', err);
-        if (active) {
-          const mock = generateMockTelemetry(driverBObj, driverBObj).driverB;
-          setTelemetryB({ ...mock, isDemo: true });
-          setErrorB('Driver B OpenF1 limit. Showing simulation.');
-        }
-      } finally {
-        if (active) setLoadingB(false);
-      }
-    }
-    loadB();
-    return () => { active = false; };
-  }, [activeSessionKey, driverBNum, results]);
-
-  // Downsample telemetry arrays to 100 points
-  const downsampleData = (rawData) => {
-    if (!rawData || rawData.length === 0) return [];
-    const size = 100;
-    const result = [];
-    const step = rawData.length / size;
-    for (let i = 0; i < size; i++) {
-      const idx = Math.min(Math.floor(i * step), rawData.length - 1);
-      const item = rawData[idx];
-      result.push({
-        percentage: i,
-        speed: parseInt(item.speed, 10) || 0,
-        throttle: parseInt(item.throttle, 10) || 0,
-        brake: item.brake === 1 || item.brake === true || parseFloat(item.brake) > 0,
-        gear: parseInt(item.gear, 10) || 1
-      });
-    }
-    return result;
-  };
-
-  const getDriverTelemetry = async (driverNum, sessionKey) => {
-    const cacheKey = `${sessionKey}_${driverNum}`;
-    // 1. Check cache first
-    if (telemetryCache.current[cacheKey]) {
-      return telemetryCache.current[cacheKey];
-    }
-
-    // 2. Get laps (using session-wide cache to eliminate 50% of API calls)
-    const laps = await fetchSessionLaps(sessionKey);
-    const driverLaps = laps.filter(l => l.driver_number === parseInt(driverNum, 10) && l.lap_duration && l.date_start);
-    if (driverLaps.length === 0) throw new Error(`No valid laps found for driver ${driverNum}`);
-    
-    // Find fastest lap
-    const fastestLap = driverLaps.reduce((best, curr) => 
-      curr.lap_duration < best.lap_duration ? curr : best
-    , driverLaps[0]);
-
-    // Calculate dates
-    const startDate = new Date(fastestLap.date_start);
-    const endDate = new Date(startDate.getTime() + fastestLap.lap_duration * 1000);
-
-    // 3. Fetch telemetry of that fastest lap
-    const telemetryUrl = `https://api.openf1.org/v1/car_data?session_key=${sessionKey}&driver_number=${driverNum}&date>=${startDate.toISOString()}&date<=${endDate.toISOString()}`;
-    const teleRes = await fetch(telemetryUrl);
-    if (!teleRes.ok) throw new Error(`Telemetry fetch failed for driver ${driverNum}`);
-    const rawTele = await teleRes.json();
-
-    const downsampled = downsampleData(rawTele);
-
-    const result = {
-      lapNumber: fastestLap.lap_number,
-      lapDuration: fastestLap.lap_duration.toFixed(3),
-      data: downsampled,
-      isDemo: false
-    };
-
-    // 4. Save to cache
-    telemetryCache.current[cacheKey] = result;
-    return result;
-  };
+  const { telemetry: telemetryA, loading: loadingA, error: errorA } =
+    useDriverTelemetry(results, driverANum, activeSessionKey, 'driverA', 'Driver A');
+  const { telemetry: telemetryB, loading: loadingB, error: errorB } =
+    useDriverTelemetry(results, driverBNum, activeSessionKey, 'driverB', 'Driver B');
 
   const driverA = results?.find(d => d.number === driverANum);
   const driverB = results?.find(d => d.number === driverBNum);
@@ -275,7 +252,7 @@ export default function TelemetryDashboard({ openf1SessionKey, openf1Sessions = 
     else if (field === 'brake') maxValue = 1;
 
     return data.map((d, i) => {
-      const x = i * 8.5 + 7.5; // map 0-100 to 7.5%-92.5%
+      const x = 7.5 + (i / Math.max(data.length - 1, 1)) * 85; // spread the lap across 7.5%-92.5%
       let val = d[field];
       if (field === 'brake') val = val ? 1 : 0;
       const y = 90 - (val / maxValue) * 80;

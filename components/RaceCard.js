@@ -176,13 +176,13 @@ export default function RaceCard({ race, isNext, realStatus = {} }) {
       // App Links can't divert it to the native Calendar app.
       const webUrl = getGoogleCalendarLink(session, race);
       const withoutScheme = webUrl.replace(/^https?:\/\//, '');
-      window.location.href = [
+      window.location.assign([
         `intent://${withoutScheme}#Intent`,
         'scheme=https',
         'package=com.android.chrome',
         `S.browser_fallback_url=${encodeURIComponent(webUrl)}`,
         'end',
-      ].join(';');
+      ].join(';'));
     } else if (isIOS) {
       // On iOS, try the Google Calendar app's URL scheme first.
       // If the app is installed, iOS will open it and background our page;
@@ -198,7 +198,7 @@ export default function RaceCard({ race, isNext, realStatus = {} }) {
       const onVisibility = () => { if (document.hidden) didLeave = true; };
       document.addEventListener('visibilitychange', onVisibility);
 
-      window.location.href = appUrl;
+      window.location.assign(appUrl);
 
       setTimeout(() => {
         document.removeEventListener('visibilitychange', onVisibility);
@@ -273,7 +273,7 @@ export default function RaceCard({ race, isNext, realStatus = {} }) {
       // app instead of opening it in Calendar. Using a data: URI with the
       // text/calendar MIME type makes iOS recognise the content as a
       // calendar event and present the native "Add to Calendar" dialog.
-      window.location.href = `data:text/calendar;charset=utf-8,${encodeURIComponent(icsContent)}`;
+      window.location.assign(`data:text/calendar;charset=utf-8,${encodeURIComponent(icsContent)}`);
     } else {
       // Android / desktop — trigger a normal .ics file download.
       const blob = new Blob([icsContent], { type: "text/calendar;charset=utf-8" });
@@ -288,9 +288,13 @@ export default function RaceCard({ race, isNext, realStatus = {} }) {
     }
   };
 
-  useEffect(() => {
+  // Re-open the card when it becomes the next race (and collapse it when it
+  // stops being one), adjusted while rendering rather than in an effect.
+  const [expandedFor, setExpandedFor] = useState(isNext);
+  if (expandedFor !== isNext) {
+    setExpandedFor(isNext);
     setExpanded(isNext);
-  }, [isNext]);
+  }
 
   useEffect(() => {
     const timeout = setTimeout(() => {
