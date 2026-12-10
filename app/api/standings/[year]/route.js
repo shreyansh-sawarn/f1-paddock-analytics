@@ -1,10 +1,11 @@
-import { NextResponse } from 'next/server';
+import { apiFetch } from '@/lib/apiFetch';
+import { cachedRoute, DAY, WEEK } from '@/lib/cachedRoute';
 
 // Helper to fetch with retries on rate limits (429) or transient errors
 async function fetchWithRetry(url, options = {}, retries = 3, delay = 500) {
   for (let i = 0; i < retries; i++) {
     try {
-      const res = await fetch(url, options);
+      const res = await apiFetch(url, options);
       if (res.ok) return res;
       
       // If rate limited, backoff exponentially or respect Retry-After
@@ -23,7 +24,7 @@ async function fetchWithRetry(url, options = {}, retries = 3, delay = 500) {
         await new Promise(resolve => setTimeout(resolve, waitTime));
         continue;
       }
-      return res;
+      throw new Error(`Upstream ${res.status} for ${url}`);
     } catch (err) {
       if (i === retries - 1) throw err;
       const waitTime = delay * Math.pow(2, i);
@@ -39,7 +40,7 @@ export async function GET(request, { params }) {
   const isPastYear = parseInt(year, 10) < currentYear;
   const revalidateSecs = isPastYear ? 31536000 : 3600; // 1 year for past seasons, 1 hour for current season
 
-  try {
+  return cachedRoute(`standings:${year}`, isPastYear ? { sMaxAge: WEEK, swr: 30 * DAY } : { sMaxAge: 3600, swr: DAY }, async () => {
     // 1. Fetch WDC and WCC standings in parallel with retry
     const [wdcRes, wccRes] = await Promise.all([
       fetchWithRetry(`https://api.jolpi.ca/ergast/f1/${year}/driverStandings.json?limit=100`, { next: { revalidate: revalidateSecs } }),
@@ -85,8 +86,7 @@ export async function GET(request, { params }) {
         }
         return allRaces;
       } catch (err) {
-        console.error('Error fetching race results:', err);
-        return [];
+        throw err;
       }
     }
 
@@ -120,8 +120,7 @@ export async function GET(request, { params }) {
         }
         return allQualyRaces;
       } catch (err) {
-        console.error('Error fetching qualy results:', err);
-        return [];
+        throw err;
       }
     }
 
@@ -155,8 +154,7 @@ export async function GET(request, { params }) {
         }
         return allSprints;
       } catch (err) {
-        console.error('Error fetching sprint results:', err);
-        return [];
+        throw err;
       }
     }
 
@@ -426,7 +424,7 @@ export async function GET(request, { params }) {
       };
     });
 
-    return NextResponse.json({
+    return {
       year,
       wdc,
       wcc,
@@ -435,10 +433,6 @@ export async function GET(request, { params }) {
         drivers: driverSeries,
         constructors: constructorSeries
       }
-    });
-
-  } catch (error) {
-    console.error(`Error processing standings for season ${year}:`, error);
-    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
-  }
+    };
+  });
 }

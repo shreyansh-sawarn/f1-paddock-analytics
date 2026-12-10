@@ -4,6 +4,7 @@ import styles from './page.module.css';
 import { getCircuitMap } from '@/lib/circuitMaps';
 import { circuitData } from '@/lib/circuitData';
 import CircuitCard from './CircuitCard';
+import { fetchJson } from '@/lib/clientCache';
 
 // Mirrors the race-week detection used in RaceCard.js: a race's "week" starts
 // on the Monday of the race weekend. Once we've hit that Monday, the circuit
@@ -31,8 +32,7 @@ export default function CircuitsPage() {
   useEffect(() => {
     let cancelled = false;
 
-    fetch('/api/schedule')
-      .then(res => res.json())
+    fetchJson('/api/schedule', 60 * 60 * 1000)
       .then(data => {
         if (cancelled || !Array.isArray(data)) return;
         const now = new Date();

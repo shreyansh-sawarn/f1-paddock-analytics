@@ -1,6 +1,7 @@
 "use client";
 import React, { useState, useEffect } from 'react';
 import ResultCard from '@/components/ResultCard';
+import { fetchJson } from '@/lib/clientCache';
 import styles from './page.module.css';
 
 export default function Results() {
@@ -12,9 +13,8 @@ export default function Results() {
   useEffect(() => {
     async function fetchResults() {
       try {
-        const res = await fetch('/api/results');
-        if (!res.ok) throw new Error('Failed to fetch results');
-        const data = await res.json();
+        // Short TTL: results change as sessions finish.
+        const data = await fetchJson('/api/results', 60 * 1000);
         setResults(data);
       } catch (err) {
         setError(err.message);

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { apiFetch } from '@/lib/apiFetch';
 import { fetchOpenF1RaceResults, fetchOpenF1QualifyingResults } from '@/lib/openf1';
 
 export const dynamic = 'force-dynamic';
@@ -12,7 +13,7 @@ const cacheOptions = (revalidateSecs) =>
 async function fetchWithRetry(url, revalidateSecs, retries = 3, delay = 1000) {
   for (let i = 0; i < retries; i++) {
     try {
-      const res = await fetch(url, cacheOptions(revalidateSecs));
+      const res = await apiFetch(url, cacheOptions(revalidateSecs));
       
       if (res.status === 429) {
         console.warn(`Rate limited (429) on ${url}. Retrying in ${delay}ms... (Attempt ${i + 1}/${retries})`);
@@ -228,6 +229,10 @@ export async function GET(request, { params }) {
       }
     }
 
+    // Only let the CDN hold a finished weekend (past season, or classified
+    // race): a live weekend must stay fresh, and a partial response must
+    // never be pinned in front of everyone.
+    const settled = (isPastYear || weekendComplete) && results.length > 0;
     return NextResponse.json({
       results,
       qualifying,
@@ -235,10 +240,16 @@ export async function GET(request, { params }) {
       sprintQualifying,
       openf1SessionKey,
       openf1Sessions
+    }, {
+      headers: {
+        'Cache-Control': settled
+          ? `public, max-age=60, s-maxage=${isPastYear ? 604800 : 86400}, stale-while-revalidate=2592000`
+          : 'no-store',
+      },
     });
 
   } catch (error) {
     console.error(`Error fetching sessions for season ${year} round ${round}:`, error);
-    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
+    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500, headers: { 'Cache-Control': 'no-store' } });
   }
 }

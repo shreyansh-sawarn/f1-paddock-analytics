@@ -12,6 +12,8 @@ npm start        # run the production build (run `npm run build` first)
 npm run lint     # ESLint (flat config, eslint-config-next/core-web-vitals)
 ```
 
+CI (`.github/workflows/ci.yml`) runs `npm ci`, `npm run lint` and `npm run build` on every push to `main` and every pull request; keep both lint and build passing. Next 16's `next build` doesn't lint, so run `npm run lint` yourself before committing.
+
 There is no test suite in this repo — no test runner is configured and there are no `*.test.js`/`*.spec.js` files. Don't assume one exists or invent test commands.
 
 ## Architecture
@@ -23,7 +25,7 @@ Next.js App Router (`app/` directory), no backend/database. It's a read-only das
 
 **Data flow**: every page under `app/*/page.js` is a client component (`"use client"`) that calls this app's own internal routes under `app/api/**/route.js`, which fetch + reshape the external APIs server-side (with `next: { revalidate }` caching). Pages never call Ergast/OpenF1 directly. Follow this same shape for new features: an API route that fetches and reshapes, a client page/component that consumes it.
 
-**Session-completion logic**: a race weekend's sessions don't finish on a predictable schedule (red flags, rain delays). Routes that need to know whether a session has genuinely ended check for real signals — Ergast actually having published results, or an OpenF1 chequered-flag event — instead of computing `start_time + typical_duration`. Preserve this pattern (see `lib/openf1.js` and `app/api/results/route.js`) if you touch anything in this area.
+**Session-completion logic**: a race weekend's sessions don't finish on a predictable schedule (red flags, rain delays). Routes that need to know whether a session has genuinely ended check for real signals — Ergast actually having published results, or an OpenF1 chequered-flag event — instead of computing `start_time + typical_duration`. Preserve this pattern (see `lib/openf1.js`, `app/api/results/route.js`, and `app/api/session-status/route.js`, which drives the schedule's "Live"/"Completed" badges) if you touch anything in this area. The duration estimate in `lib/sessionUtils.js` is only a fallback for when OpenF1 can't be reached.
 
 **Theming**: dark/light mode is a `data-theme` attribute on `<html>` (toggled by `components/ThemeToggle.js`, persisted to `localStorage`). Colors live as CSS custom properties in `app/globals.css` (`:root` = light, `[data-theme="dark"]` overrides). New component styles should reference `var(--text-main)`, `var(--card-bg)`, `var(--border-color)`, etc., not hardcoded colors, so both themes stay correct automatically.
 

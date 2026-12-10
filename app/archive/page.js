@@ -3,6 +3,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import styles from './page.module.css';
 import ResultCard from '@/components/ResultCard';
 import TeamLogo from '@/components/TeamLogo';
+import { fetchJson } from '@/lib/clientCache';
 
 export default function Archive() {
   const [seasons, setSeasons] = useState([]);
@@ -28,9 +29,7 @@ export default function Archive() {
   useEffect(() => {
     async function fetchSeasons() {
       try {
-        const res = await fetch('/api/archive/seasons');
-        if (!res.ok) throw new Error('Failed to fetch seasons');
-        const data = await res.json();
+        const data = await fetchJson('/api/archive/seasons', 24 * 60 * 60 * 1000);
         setSeasons(data);
       } catch (err) {
         setError(err.message);
@@ -60,9 +59,7 @@ export default function Archive() {
     if (!seasonData[year]) {
       setLoadingSeason(true);
       try {
-        const res = await fetch(`/api/archive/${year}`);
-        if (!res.ok) throw new Error(`Failed to fetch data for ${year}`);
-        const data = await res.json();
+        const data = await fetchJson(`/api/archive/${year}`, 60 * 60 * 1000);
         setSeasonData(prev => ({ ...prev, [year]: data }));
       } catch (err) {
         console.error(err);

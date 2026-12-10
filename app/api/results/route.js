@@ -1,4 +1,5 @@
-import { NextResponse } from 'next/server';
+import { cachedRoute } from '@/lib/cachedRoute';
+import { apiFetch } from '@/lib/apiFetch';
 import { fetchOpenF1SessionsForYear, matchOpenF1Session, fetchChequeredFlagEnd, fetchOpenF1RaceResults, fetchOpenF1QualifyingResults } from '@/lib/openf1';
 
 // jolpica rate-limits bursts with a 429 (plain-text body, Retry-After in
@@ -6,7 +7,7 @@ import { fetchOpenF1SessionsForYear, matchOpenF1Session, fetchChequeredFlagEnd, 
 async function fetchJson(url, revalidateSecs, retries = 2) {
   try {
     for (let attempt = 0; ; attempt++) {
-      const res = await fetch(url, { next: { revalidate: revalidateSecs } });
+      const res = await apiFetch(url, { next: { revalidate: revalidateSecs } });
       if (res.status === 429 && attempt < retries) {
         const waitSecs = Math.min(parseInt(res.headers.get('retry-after'), 10) || 2, 10);
         await new Promise(resolve => setTimeout(resolve, waitSecs * 1000));
@@ -21,11 +22,13 @@ async function fetchJson(url, revalidateSecs, retries = 2) {
   }
 }
 
+// Live-ish data: short CDN freshness (sessions can finish any minute), long
+// stale-while-revalidate so visitors never wait on a cold upstream call.
 export async function GET() {
-  try {
+  return cachedRoute('results', { sMaxAge: 60, swr: 3600 }, async () => {
     // 1. Fetch the season schedule so we know every round, regardless of
     // whether the race itself has happened yet.
-    const scheduleData = await fetchJson('https://api.jolpi.ca/ergast/f1/current.json', 3600);
+    const scheduleData = await fetchJson('https://api.jolpi.ca/ergast/f1/current.json', 86400);
     if (!scheduleData) throw new Error('Failed to fetch Ergast schedule');
     const scheduledRaces = scheduleData.MRData.RaceTable.Races || [];
 
@@ -187,9 +190,6 @@ export async function GET() {
         };
       });
 
-    return NextResponse.json(visibleRaces);
-  } catch (error) {
-    console.error('Error fetching F1 results:', error);
-    return NextResponse.json({ error: 'Failed to fetch results' }, { status: 500 });
-  }
+    return visibleRaces;
+  });
 }

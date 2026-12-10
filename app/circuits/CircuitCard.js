@@ -94,11 +94,12 @@ export default function CircuitCard({ circuitId, circuit, svgUrl, isFeatured = f
   // seconds ticker, since this is a small badge rather than a hero clock).
   const [countdownText, setCountdownText] = useState(null);
 
+  // Only shown on the featured card outside a live weekend; the render below
+  // checks the same condition, so stale text is never displayed.
+  const showCountdown = isFeatured && !!raceInfo && !isLiveWeekend;
+
   useEffect(() => {
-    if (!isFeatured || !raceInfo || isLiveWeekend) {
-      setCountdownText(null);
-      return;
-    }
+    if (!showCountdown) return;
 
     const target = new Date(`${raceInfo.date}T${raceInfo.time || '00:00:00Z'}`).getTime();
 
@@ -117,7 +118,7 @@ export default function CircuitCard({ circuitId, circuit, svgUrl, isFeatured = f
     tick();
     const interval = setInterval(tick, 60000);
     return () => clearInterval(interval);
-  }, [isFeatured, raceInfo, isLiveWeekend]);
+  }, [showCountdown, raceInfo]);
 
   useEffect(() => {
     if (svgUrl) {
@@ -253,7 +254,7 @@ export default function CircuitCard({ circuitId, circuit, svgUrl, isFeatured = f
                 )}
               </span>
               <span className={styles.featuredRaceName}>{raceInfo.raceName}</span>
-              {!isLiveWeekend && countdownText && (
+              {showCountdown && countdownText && (
                 <span className={styles.featuredCountdown}>{countdownText}</span>
               )}
             </div>
@@ -327,7 +328,10 @@ export default function CircuitCard({ circuitId, circuit, svgUrl, isFeatured = f
                 </svg>
               </div>
             ) : svgUrl ? (
-              <img src={svgUrl} alt={circuit.name} className={styles.svgMap} />
+              <>
+                {/* eslint-disable-next-line @next/next/no-img-element -- static track SVG from /public; next/image only passes SVGs through unoptimized */}
+                <img src={svgUrl} alt={circuit.name} className={styles.svgMap} />
+              </>
             ) : (
               <div className={styles.noMap}>Map Unavailable</div>
             )}
@@ -434,6 +438,7 @@ export default function CircuitCard({ circuitId, circuit, svgUrl, isFeatured = f
 
         {/* Back Face */}
         <div className={styles.cardBack}>
+          {/* eslint-disable-next-line @next/next/no-img-element -- static track SVG from /public; next/image only passes SVGs through unoptimized */}
           {svgUrl && <img src={svgUrl} alt="" className={styles.watermarkMap} />}
           <div className={styles.backContent}>
             <h2 className={styles.circuitNameBack}>{circuit.name}</h2>
